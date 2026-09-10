@@ -1,3 +1,4 @@
-# 欢迎来到 NotchPeninsula 的进阶玩法文档！
+# 欢迎来到 NotchPeninsula 的进阶文档！
 
-👉 [点击查看 HTTP 自定义消息推送 API 说明](./HTTP-自定义消息推送-API)
+## 一、更多玩法
+👉 点击查看 [HTTP 自定义消息推送 API 说明](./HTTP-自定义消息推送-API)
