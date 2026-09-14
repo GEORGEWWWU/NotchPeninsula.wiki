@@ -1,5 +1,4 @@
-
-<img width="1200" height="245" alt="NotchPeninsula Wiki展示 w1200" src="https://github.com/user-attachments/assets/03700cdf-54b9-4898-af46-7c270ad0449f" />
+<img width="980" height="200" alt="NotchPeninsula Wiki展示 w980" src="https://github.com/user-attachments/assets/a26395f7-1be1-41b3-9dec-d55e62d69c8d" />
 
 
 # 👋 你好，欢迎来到 NotchPeninsula 的进阶文档！
