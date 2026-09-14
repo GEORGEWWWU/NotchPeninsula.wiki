@@ -1,9 +1,13 @@
 # 欢迎来到 NotchPeninsula 的进阶文档！
 
-## 一、更多玩法
-👉 点击查看 [HTTP自定义消息推送 文档](./HTTP-自定义消息推送-API)
+## 一、插件市场
+ - NPS 从v1.6.0起开放灵动岛插件市场，访问 []() 以下载插件或发布插件。
+ - 若要发布自己的插件，点击查看 []()
 
-👉 点击查看 [Just‐Solo‐LyricServer协议 文档](./Just‐Solo‐LyricServer协议文档)
+## 二、官方文档
+ - 点击查看 [HTTP自定义消息推送 文档](./HTTP-自定义消息推送-API)
 
-## 二、开发进程
-👉 点击查看 [NPS 开发清单](./NPS-开发清单)
+ - 点击查看 [Just‐Solo‐LyricServer协议 文档](./Just‐Solo‐LyricServer协议文档)
+
+## 三、开发进程
+ - 点击查看 [NPS 开发清单](./NPS-开发清单)
