@@ -1,4 +1,8 @@
-# NotchPeninsula 插件开发文档
+<img width="980" height="200" alt="image" src="https://github.com/user-attachments/assets/6e3db8ce-66cd-45a0-a56f-28b621e11839" />
+
+# 🙏 致谢/贡献者
+在这里感谢所有对插件系统提供思路和帮助开发的开发者，感谢你们让 NPS 变得更好。以下是名单，排名不分先后：
+[@hxh230802](https://github.com/hxh230802) 、 [@LoveryL](https://github.com/LoveryL) 、 [@ZZJ-jack](https://github.com/ZZJ-jack) 、 [@ShiguangMeng](https://github.com/ShiguangMeng)
 
 这份文档面向完全没有写过插件的人：介绍程序的插件系统是什么、插件怎么装进程序、以及最重要的——怎么写一个属于自己的 dll 插件。文档全程对着本项目的真实代码编写，文中的接口名、调用方式都可以直接在 `Plugin/` 目录的源码里找到。
 
