@@ -1,7 +1,7 @@
 # 欢迎来到 NotchPeninsula 的进阶文档！
 
 ## 一、插件市场
- - NPS 从v1.6.0起开放灵动岛插件市场，访问 []() 以下载插件或发布插件。
+ - NPS 从v1.6.0起开放灵动岛插件市场，访问 [https://nps.georgewu.top/market](https://nps.georgewu.top/market) 以下载插件或发布插件。
  - 若要发布自己的插件，点击查看 [NPS插件开发文档](./NPS插件开发文档)
 
 ## 二、官方文档
