@@ -6,6 +6,8 @@
 
 这份文档面向完全没有写过插件的人：介绍程序的插件系统是什么、插件怎么装进程序、以及最重要的——怎么写一个属于自己的 dll 插件。文档全程对着本项目的真实代码编写，文中的接口名、调用方式都可以直接在 `Plugin/` 目录的源码里找到。
 
+## 本WIKI文档可能存在滞后，也可参考仓库内的[文档](https://github.com/GEORGEWWWU/NotchPeninsula/blob/main/NPS_PluginsAPI.md)
+
 ---
 
 ## 一、插件系统是什么
