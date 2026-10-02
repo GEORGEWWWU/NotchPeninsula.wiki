@@ -1,6 +1,6 @@
 NotchPeninsula (灵动岛) 在后台运行期间，会持续开启一个轻量级的本地 HTTP 监听服务。你可以通过向本地端口发送特定的 JSON 数据，将任何你想要的文本或通知推送到灵动岛上显示。
 
-这使得它可以无缝对接各类自动化工具（如 Python 脚本、按键精灵、Tasker）、第三方消息转发服务（如 NSDPRO PostForwarder），或者你自己编写的任何程序。
+这使得它可以无缝对接各类自动化工具（如 Python 脚本、按键精灵、Tasker）、第三方消息转发服务，或者你自己编写的任何程序。
 
 ## 接口详情
 
@@ -124,13 +124,6 @@ requests.post(URL, json={
     "icon": "https://example.com/warn.png",
 })
 ```
-
-4. 搭配 NSDPRO PostForwarder (手机消息转发)
-
-你可以直接使用第三方工具 [NSDPRO PostForwarder](https://github.com/ShiguangMeng/NSDPRO-PostForwarder)。它能在电脑端监听指定端口，接收手机端的 POST 请求，提取内容并自动 URL 解码后，直接转发至本接口 [http://127.0.0.1:47300/api/activities](http://127.0.0.1:47300/api/activities)，实现手机短信、App 通知在电脑灵动岛的实时显示。
-
-> 该工具只转发 `kind` / `title` / `subtitle`，不带 `icon`，所以这类消息会使用预设图标。
-> 想让它也带图标，需要在转发前自行往 JSON 里补 `icon` 字段。
 
 ## 常见问题排查
 
