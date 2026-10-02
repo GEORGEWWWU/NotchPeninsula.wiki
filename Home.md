@@ -12,5 +12,5 @@
 
 
 ## 二、官方文档
- - 点击查看 [HTTP消息推送API 协议文档]()
+ - 点击查看 [HTTP消息推送API 协议文档](.\HTTP 自定义消息推送 API.md)
  - 点击查看 [Just Solo LyricServer 协议文档](https://github.com/ZZJ-jack/Just-Solo/blob/main/docs/Just-Solo-LyricServer.md)
