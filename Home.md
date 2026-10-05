@@ -6,7 +6,7 @@
 ## 一、插件市场
  - NPS 从v1.6.0起开放灵动岛插件市场，访问 [https://nps.georgewu.top/market](https://nps.georgewu.top/market) 以下载插件或发布插件
 
-（部分插件无法向下兼容，可以尝试QQ群里最新测试版）
+（部分插件无法向下兼容旧版NPS，可以在QQ群获取最新测试版）
 
  - 若要发布自己的插件，点击查看 [NPS插件开发文档](./NPS插件开发文档)
 
