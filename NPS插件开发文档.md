@@ -17,10 +17,12 @@
 > | 文件 | 内容 |
 > |---|---|
 > | `Plugin/PluginApi.cs` | 全部插件接口与数据模型（唯一的接口契约） |
+> | `Plugin/LiveWindowApi.cs` | 实况窗接口 `ILiveWindow` / `LiveWindowVisual`（见 [8.7](#87-实况窗live-window)） |
 > | `Plugin/WidgetKit.cs` | AutoWidth 协议与布局盒子 |
 > | `Plugin/PluginLoader.cs` | 插件目录发现与入口 DLL 挑选 |
 > | `Plugin/PluginManager.cs` | 加载 / 启用 / 禁用 / 重载 / 导入 / 移除 / 失败归类 |
 > | `Plugin/PluginHost.cs` | 宿主侧实现（注册、刷新、提醒、设置、窗口） |
+> | `Render/Renderer.Paint.cs` | 主题色与「液态玻璃」文字自适应判定（见 [10.3](#103-文字颜色是逐帧自适应的液态玻璃--液态玻璃-20)） |
 
 ## 目录
 
@@ -60,6 +62,7 @@ NotchPeninsula 在屏幕顶部显示一条「灵动岛」。岛上的原生内�
 | 记住用户的设置 | `host.GetSetting / SetSetting` |
 | 开一个自己的小窗口 | `host.CreateWindow(...)` |
 | 展开 / 收起详情页 | `host.OpenDetailPage / CloseDetailPage` |
+| 在岛左侧加一个实况窗 | `host.RegisterLiveWindow(...)`（见 [8.7](#87-实况窗live-window)） |
 
 ### 1.2 最小可运行插件
 
@@ -603,6 +606,8 @@ float slot   = host.GetSlotBudget(widgetId); // AutoWidth 专用：再扣掉我�
 2. **透明度一律乘上 `frame.Alpha`**（`颜色.WithAlpha(frame.Alpha)`），否则启动淡入、Toast 叠化时你的内容会「不跟着淡」，看起来像贴上去的。`frame.Alpha == 0` 直接 `return`。
 3. **异常会熔断**：`Draw` / `MeasureWidth` / `Layout` 抛异常，这个组件会被标记为 broken、从此不再绘制（日志里有记录）。别在这里做可能长时间阻塞的事。
 
+> 颜色的两个来源都要**每帧现取**：`frame.Alpha`（启动淡入 / 叠化）与 `frame.Theme.TextColor`（液态玻璃下会跟着桌面亮度反转黑白，见 10.3）。把任何一个存进字段都会在某个状态下出错。
+
 ### 6.7 点击、右键、双击
 
 **左键**：`HitTest` 返回 `new WidgetHit("动件名")` → 宿主调 `OnLeftClick(action, x, y)`。动作名由你定义（`"toggle"`、`"next"`、`"open"`…），`WidgetHit.None` 表示没点中。
@@ -927,6 +932,112 @@ host.RegisterUninstallAction(() => { /* 清理 */ });
 - 目录：**最多登记一个**，重复调用只认第一次。宿主**绝不擅自删除** —— 卸载时弹窗把路径摆给用户看，点「删除」才递归删，点「保留」就只卸载。路径要是绝对路径、且是插件独占的子目录（`%USERPROFILE%`、桌面、系统目录、盘符根、宿主程序目录会被拒绝）。
 - 动作：只在**真正卸载**时执行，禁用 / 重载 / 退出都不执行，也不弹窗；执行时机是「实例还活着、文件还没删」；抛异常只记日志、不会挡住卸载；重复注册以最后一次为准；在 UI 线程同步执行，别长时间阻塞。
 
+### 8.7 实况窗（Live Window）
+
+实况窗是主岛**左侧**漂浮的一排圆形气泡：外圈 + 进度弧 + 内圈自绘内容。它独立于主岛 —— 左边显示时岛内组件行**不会**重复出现同一内容；新的在右、旧的在左，屏幕放不下时最老的几个**不绘制**（注册不丢，只是看不到）。生成（细胞分裂）、退出（往右滑回岛体）、右键展开这些动画全由宿主做，插件只管「当前是什么状态」和「内圈画什么」。
+
+> 实况窗**只能由插件 / 宿主内置注册**：不提供 HTTP 注册入口，也不挂 MSP。别的程序不能远程往用户屏幕上弹气泡。
+
+**注册与注销**
+
+```csharp
+private IDisposable? _liveReg;
+
+public void Initialize(IPluginHost host)
+    => _liveReg = host.RegisterLiveWindow(new MyLiveWindow());
+
+// 下载完成 / 不再需要时（入口类可选实现 IDisposable，卸载 / 重载 / 退出时宿主会调）：
+_liveReg?.Dispose();   // 注销：气泡分裂回收到岛体左缘并消失（约 0.4s）
+```
+
+- 同一插件内 `ILiveWindow.Id` 唯一；重复注册同 Id = **原地替换**（不重播生成动画），所以更新内容也可以反复注册。
+- 句柄 `Dispose()` 幂等；插件卸载 / 重载时宿主会自动注销该插件的全部实况窗并回调一次 `OnRemoved()`，**之后不再回调这个对象的任何方法**（包括 `GetVisual` / `DrawInner`）。
+- 位置、排序、进出动画、窗口尺寸都由宿主管，别自己算；也别把实况窗内容再塞进主岛组件行。同屏最多画 8 个气泡。
+- 气泡直径**跟随折叠岛高度**（默认约 40px，极端自定义高度下夹在 28..84），所以内圈很小，`DrawInner` 拿到的矩形按实际尺寸排（别写死 39×39）。
+- **插件级开关（默认启用）**：用户在「设置 → 实况窗管理」里可以关掉某个插件的实况窗。关掉后 `RegisterLiveWindow` 返回的是**空句柄**（不会创建气泡），插件的内容应当按既有方式留在主岛组件行；不要因为拿到空句柄就反复重试注册（宿主不回传原因，重试也没用）。插件第一次注册后会自动出现在该管理页里，无需额外声明。
+
+**实现 `ILiveWindow`**
+
+| 成员 | 说明 |
+|---|---|
+| `string Id` | 同一插件内唯一 |
+| `LiveWindowVisual GetVisual()` | 渲染线程每帧取一次状态快照（线程要求见下） |
+| `void DrawInner(SKCanvas, SKRect, WidgetFrame)` | 内圈全量自绘；矩形按气泡实际尺寸（直径≈折叠岛高，内圈约 24×24），画布已裁剪到内圈圆内、并按 `SpinInner` 旋转过 |
+| `IDetailPage? DetailPage` | **一般不用实现**（`null` 即可）：宿主会自动复用该插件组件原有的详情页。只有内置消费者 / 想给实况窗单独做一套页面的特殊场景才返回自定义页 |
+| `void OnLeftClick()` | **保留兼容，宿主不再调用**：左右键展开已由宿主统一接管 |
+| `void OnExpand()` | 没有可复用 `DetailPage` 时，左右键点气泡的回调（打开自己的市场页 / 设置页之类） |
+| `void OnRemoved()` | 宿主注销时回调一次；之后宿主不再回调本对象 |
+
+```csharp
+public sealed class MyLiveWindow : ILiveWindow
+{
+    private volatile float _progress;      // 0..1；小于 0 = 不确定进度
+
+    public string Id => "download";        // 同一插件内唯一
+
+    public LiveWindowVisual GetVisual() => new()
+    {
+        Progress = _progress,
+        Status = "downloading",
+        Title = "Rayburst",
+        PercentText = null,                // null = 宿主按 Progress 生成 "40%"
+        ProgressColor = null,              // null = 默认绿；要自定义给 new SKColor(...)
+        SpinInner = false,                 // true = 宿主让内圈一直转，你只画静态内容
+        SpinSpeed = 0.12f,                 // 圈/秒；默认 0.12（约 8 秒一圈），想快就自己传
+        Completed = _progress >= 1f,       // 满圈亮一下；完成态通常停留约 0.8s 再 Dispose
+    };
+
+    // 内圈（按实际矩形排，已裁剪到圆内、已旋转）。不想自己排文字就直接复用宿主那套自适应文字。
+    public void DrawInner(SKCanvas canvas, SKRect rect, WidgetFrame frame)
+        => LiveWindowDefaults.DrawInnerText(canvas, rect, frame, GetVisual());
+
+    public IDetailPage? DetailPage => null;   // 一般不用写：null = 自动复用本插件组件原有的详情页
+    public void OnLeftClick() { }
+    public void OnExpand() { }
+    public void OnRemoved() { }
+}
+```
+
+`LiveWindowVisual` 的字段：
+
+| 字段 | 说明 |
+|---|---|
+| `Progress` | `0..1`；小于 0 = 不确定态（进度弧变成持续旋转的扫掠段） |
+| `Status` / `Title` / `PercentText` | 内圈三行文字（状态行 / 标题 / 百分比）；`PercentText` 为 `null` 时宿主生成 `NN%`，不确定态且不给 `PercentText` 就不画百分比 |
+| `ProgressColor` | `SKColor?`，进度弧颜色；`null` = 默认绿 `#32D74B` |
+| `SpinInner` | `true` = 宿主控制内圈旋转，插件只画静态内容 |
+| `SpinSpeed` | 内圈旋转速度（圈/秒），默认 `0.12`（约 8 秒一圈）；传更大的值就转更快 |
+| `Completed` | `true` = 满圈并亮一下；建议置满后停留约 0.8 秒再 `Dispose`（= 手稿「回到右边」） |
+
+**线程：`GetVisual` / `DrawInner` 在渲染线程**
+
+- 两者都在**渲染线程**、每帧调用（约 60 次/秒）。
+- 后台线程只负责更新字段：`volatile` / `Interlocked` / `lock`；**不要在 `GetVisual` 里等锁、做 I/O、刷新数据**。
+- 别每帧 `new` 字符串或画笔（稳态零 GC 的规矩同 [6.6](#66-draw-的三条规矩)）；百分比这类文字在数据变化时才重建。
+- 插件绘制抛异常只熔断该窗（宿主 try/catch + Error 日志），不会带崩渲染线程 —— 但别依赖这个兜底。
+
+**左右键 = 原有的展开态（自动复用插件已有详情页）**
+
+- **插件不需要为实况窗再注册一套新详情页，也不需要自己管「展开按钮」**：`DetailPage` 返回 `null` 时，宿主自动取该插件第一个「有详情页」的组件（`IWidget.DetailPage`）来展开；只有内置消费者 / 特殊场景才需要返回自定义 `IDetailPage`。
+- **左键单击 / 右键气泡都由宿主直接展开**同一个浮动面板：宽高取 `MeasureWidth()` / `MeasureHeight()`（夹到 `120..1000 × 48..480`），内容按**目标矩形**排版，随裁剪窗长出来；展开是细胞分裂式的收口桥 + ease-out 连续减速，不是硬放大。
+- **主岛尺寸、形状、布局完全不变** —— 不走主岛详情页那套变形路径；鼠标事件、拖放、自动收起照 [7.4](#74-鼠标事件) 的 `IDetailPage` 实现即可，不用学新接口。
+- 没有可复用的 `DetailPage`（`null`）时改走 `OnExpand()`，用来打开你「原有的」界面（如市场页 / 设置页）。
+- 再次点击气泡、或点击面板外，面板缩回气泡收起。
+
+```csharp
+// 只有内置消费者 / 想让实况窗用一套独立页面的特殊场景才需要写这个类；
+// 普通插件保持 DetailPage => null，宿主会自动复用组件原有的详情页。
+internal sealed class DownloadDetailPage : IDetailPage
+{
+    public float MeasureWidth() => 260f;
+    public float MeasureHeight() => 96f;
+
+    public void Draw(SKCanvas canvas, SKRect rect, WidgetFrame frame) { /* 按 rect 画，见 §7 */ }
+    public WidgetHit HitTest(float x, float y, SKRect rect) => WidgetHit.None;
+    public void OnAction(string? action, float x, float y) { }
+}
+```
+
 ---
 
 ## 9. 把插件暴露成 MSP 工具
@@ -1089,10 +1200,67 @@ public readonly record struct RenderTheme(
 ```
 
 - 颜色一律 `xxx.WithAlpha(frame.Alpha)`，才能跟着淡入 / 叠化。
+- **颜色要每帧现取，不能缓存**：液态玻璃 / 液态玻璃 2.0 下 `TextColor` / `SubTextColor` 会跟着桌面亮度自动翻转黑白（阈值、滞回与自检方法见 10.3），用户换一张壁纸就变了。
 - `GlobalDpi`：宿主把逻辑像素换成物理像素用的系数（设置里可改，默认 1.0）。你自己做坐标换算时必须用同一个，否则高 DPI 下会偏。
 - `NotchBottomRadius`：岛体底部圆角（宿主夹在 0~28），贴边画内容时用。
+- `BackgroundColor`：主题底色。**玻璃材质下没有可用底色**（玻璃自己负责背景，宿主给它的 alpha 是 0），别拿它做对比度判断。
 
-### 10.3 频谱
+### 10.3 文字颜色是逐帧自适应的（液态玻璃 / 液态玻璃 2.0）
+
+> **2026-10 起的新行为（PR #157 上调了明暗分界）。写插件时必须按这一节的规则理解 `Theme.TextColor` / `Theme.SubTextColor`。**
+
+材质是「液态玻璃」或「液态玻璃 2.0」时，岛上文字的黑白**不再由用户的主题设置（黑 / 白 / 跟随系统）决定**，而是跟着玻璃背后那片桌面的实际亮度走：
+
+| 环节 | 口径 |
+|---|---|
+| 采样 | 玻璃成品**中心区域的平均亮度**（0~255）；只在这一帧真的合成出一张玻璃图时有效 |
+| 平滑 | 每帧 `smooth += (target - smooth) * 0.22`，换壁纸约 **160ms** 渐变到位，不做硬切 |
+| 翻黑 | 平滑亮度 **> 0.78** → 黑字（白 / 近白壁纸；主文字 `SKColors.Black`，副文字 `(80,80,80)`） |
+| 翻白 | 平滑亮度 **< 0.70** → 白字（其余一律白字，**包括中亮的彩色底**；主文字 `SKColors.White`，副文字 `(200,200,200)`） |
+| 滞回 | 0.70 ~ 0.78 之间保持上一状态，挡住壁纸纹理导致的来回抖 |
+| 兜底 | 还没有量到有效亮度（启动首帧、抓屏没出图）时，沿用主题设置的明暗 |
+
+> **为什么分界这么高**：PR #157 之前是 0.58 / 0.44（按对比度最优划线），结果「亮蓝 / 彩色壁纸」这类中亮底（采样 0.65~0.70）会被判成浅底、进黑字态，而黑字的退出线 0.44 又永远够不到 —— 观感就是「浅色背景却一直黑字」。现在整体上移：**只有白 / 近白壁纸才用黑字，中亮彩色底也是白字。**
+>
+> 「实体」「亚克力」两种材质不走这套判定：它们的文字明暗仍由用户的主题设置决定。
+
+对插件的四条要求：
+
+1. **每帧现取 `frame.Theme.TextColor` / `frame.Theme.SubTextColor`，绝不缓存。** 它们是逐帧刷新的：用户换壁纸、切材质、首帧量到亮度，颜色都会变（而且是 160ms 渐变，不是瞬间跳）。缓存进字段 = 壁纸换了字色不换。
+2. **不要用 `ThemeMode` / 系统深浅色去猜文字颜色。** 玻璃下用户的主题设置不参与判定；同一份代码要同时能跑「实体 / 亚克力」（跟随主题）和「玻璃」（跟随壁纸）。
+3. **自定义强调色要能同时活过黑字和白字两种模式。** 推荐从 `Theme.TextColor` 派生（加透明度当描边 / 底槽 / 进度条），不要写死深灰或浅灰 —— 写死的颜色在另一档明暗下不是看不见就是糊成一片。
+4. **`frame.Alpha` 照旧。** 自适应只改 RGB，透明度仍由 `Alpha` 控制，两者都要乘上：`Theme.TextColor.WithAlpha(frame.Alpha)`。
+
+```csharp
+void IWidget.Draw(SKCanvas canvas, SKRect rect, WidgetFrame frame)
+{
+    if (frame.Alpha == 0) return;
+
+    // ✅ 每帧现取：玻璃下这两个颜色会跟着壁纸变（白壁纸→黑字，彩色底→白字）
+    var text = frame.Theme.TextColor.WithAlpha(frame.Alpha);
+    var sub  = frame.Theme.SubTextColor.WithAlpha(frame.Alpha);
+
+    // ✅ 强调色从主题色派生，自动跟着明暗反转
+    using var chip = new SKPaint { IsAntialias = true, Color = frame.Theme.TextColor.WithAlpha(28) };
+    canvas.DrawRoundRect(rect, 6f, 6f, chip);
+
+    using var main = new SKPaint { IsAntialias = true, Color = text };
+    using var minor = new SKPaint { IsAntialias = true, Color = sub };
+    canvas.DrawText("CPU", 6f, rect.Height / 2f + 4f, main);
+    canvas.DrawText("42%", 44f, rect.Height / 2f + 4f, minor);
+}
+
+// ❌ 别这么写：白壁纸的玻璃上黑字会消失，近白壁纸上白字会糊成一片
+using var bad = new SKPaint { Color = SKColors.White };
+```
+
+`host.CurrentTheme`（`IPluginHost.CurrentTheme`）和 `Draw` 里的 `frame.Theme` 是同一份快照、同一套规则 —— 同样只能当前帧用，别存进字段。
+
+**`Theme.BackgroundColor` 在玻璃模式下没有可用的底色**（玻璃自己负责背景，宿主给它的 alpha 是 0）；不要拿它做对比度判断，也不要在玻璃下依赖它的 alpha。
+
+**自检方法**（不改代码）：材质切到液态玻璃 → 桌面放白壁纸，岛上文字应变黑；换成亮蓝 / 彩色壁纸，约 0.2s 内变白。你的插件文字应该跟着一起变；如果它不跟着变，先查是不是把颜色缓存进了字段，或者自己写死了颜色。
+
+### 10.4 频谱
 
 `frame.Bars` 是宿主传进来的同一份数组（每帧数值变化，长度 5）。**可以当帧读，别存进字段当快照**，也别改它。
 
@@ -1103,7 +1271,7 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 }
 ```
 
-### 10.4 RequestRedraw 是空操作
+### 10.5 RequestRedraw 是空操作
 
 `host.RequestRedraw()` 目前**什么都不做** —— 宿主是常驻 60FPS 渲染，画布每帧都会重画。数据变了只要把字段更新掉（注意线程安全），下一帧自然就看到了；宽度变了再补一个 `InvalidateWidgetLayout()`。
 
@@ -1136,6 +1304,9 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 | 21 | 对端清单里没有我的工具 | MSP 接入关着（默认关），或工具名不合文法被拒 | 设置里打开 MSP 接入；看日志有没有「注册被拒」 |
 | 22 | 工具调用报「参数缺失」 | 把委托又包了一层，SDK 读不到默认值 | 直接传方法组 / 带默认值的 lambda，别包 `DynamicInvoke` |
 | 23 | 插件卸载了还能被调 | MSP 协议层没有「反注册工具」 | 工具实现里判状态，停用后返回明确错误 |
+| 24 | 液态玻璃下文字一直黑 / 一直白，换壁纸不变 | 把 `Theme.TextColor` 缓存进了字段 | 每帧从 `frame.Theme` 现取（见 10.3） |
+| 25 | 玻璃下自己画的文字看不清 | 写死黑 / 白或深灰，没跟着自适应翻色 | 用 `Theme.TextColor` / 由它派生的强调色（见 10.3） |
+| 26 | 插件底色把岛上文字衬没了 | 拿 `Theme.BackgroundColor` 当对比度依据 | 玻璃下它 alpha 为 0，没有可用底色（见 10.2） |
 
 ---
 
@@ -1162,6 +1333,7 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 | 注册 | `RegisterWidget(IWidget)` | 开放 |
 | 注册 | `RegisterSecondaryWidget(ISecondaryWidget)` | **未开放** |
 | 注册 | `RegisterSettingsPage(ISettingsPage)` | **未开放** |
+| 注册 | `IDisposable RegisterLiveWindow(ILiveWindow)` | 开放（见 [8.7](#87-实况窗live-window)） |
 | 主题 | `RenderTheme CurrentTheme` | 开放 |
 | 提醒 | `PostReminder(ReminderData)` | 开放 |
 | 设置 | `GetSetting(key, fallback)` / `SetSetting(key, value)` / `event SettingsChanged` | 开放 |
@@ -1234,6 +1406,19 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 | `StartDragFiles(paths, allowMove = false)` | 拖出，阻塞到松手，返回是否被接受 |
 | `RequestRedraw()` / `Close()` | 请求重绘 / 关闭 |
 
+### `ILiveWindow`（实况窗，见 [8.7](#87-实况窗live-window)）
+
+| 分类 | 成员 | 默认 |
+|---|---|---|
+| 标识 | `Id` | — |
+| 状态 | `GetVisual()` → `LiveWindowVisual` | — |
+| 绘制 | `DrawInner(canvas, rect, frame)` | — |
+| 展开 | `IDetailPage? DetailPage` | `null`（右键改走 `OnExpand()`） |
+| 交互 | `OnLeftClick()` / `OnExpand()` | 空 |
+| 生命周期 | `OnRemoved()` | 空 |
+
+`LiveWindowVisual` 字段：`Progress`（`<0` = 不确定）、`Status` / `Title` / `PercentText`、`ProgressColor`、`SpinInner`、`Completed` —— 语义见 [8.7](#87-实况窗live-window)。
+
 ### 数据模型
 
 ```csharp
@@ -1245,6 +1430,8 @@ readonly record struct WidgetFrame(RenderTheme Theme, byte Alpha, float TextOffs
 
 class ReminderData { Title, Body, Source, IconPath, AvatarPath, Duration, OnClick }
 ```
+
+> `RenderTheme.TextColor` / `SubTextColor` 在液态玻璃下**逐帧自适应黑白**（白壁纸→黑字，其余→白字，阈值见 10.3），必须每帧现取、不能缓存；`BackgroundColor` 在玻璃材质下 alpha 为 0，没有可用底色。
 
 ### 未开放的接口（定义了但没接线）
 
@@ -1319,6 +1506,8 @@ public sealed class MyPlugin : INotchPlugin, IMediaSessionSource
 | 宿主 | `IPluginHost`（实际注入的是按插件隔离的 `ScopedPluginHost`） |
 | 组件 | `IWidget` |
 | 详情页 | `IDetailPage` |
+| 实况窗 | 主岛左侧的圆形气泡，`ILiveWindow`（注册入口 `IPluginHost.RegisterLiveWindow`） |
+| 实况窗面板 | 右键实况窗展开的浮动 `IDetailPage`，主岛不参与变形 |
 | 槽位 | 组件在插件行里占的那一格（`WidgetLayout.Slot`） |
 | 插件行预算 | `Renderer.GetPluginRowBudget()`，见 [6.4](#64-预算与取舍) |
 | 熔断 | 组件 / 详情页抛异常后被停用，不再绘制 |
