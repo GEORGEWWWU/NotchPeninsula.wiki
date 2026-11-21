@@ -59,10 +59,12 @@ NotchPeninsula 在屏幕顶部显示一条「灵动岛」。岛上的原生内�
 |---|---|
 | 在岛上放一段内容 | `host.RegisterWidget(new MyWidget())` |
 | 每 N 秒后台刷一次数据 | `host.ScheduleRefresh(...)` |
-| 弹一条几秒的提示 | `host.PostReminder(...)` |
+| 只在岛上弹一条提示 | `host.ShowReminder(...)`（见 [8.2](#82-提醒)） |
+| 弹出提示并发布公开提醒事件 | `host.PostReminder(...)`（见 [8.2](#82-提醒)） |
 | 记住用户的设置 | `host.GetSetting / SetSetting` |
 | 开一个自己的小窗口 | `host.CreateWindow(...)` |
 | 展开 / 收起详情页 | `host.OpenDetailPage / CloseDetailPage` |
+| 详情页尺寸改了要重测 | `host.InvalidateDetailPageSize()`（见 [7.2](#72-尺寸由你决定也可以不决定)） |
 | 收起实况窗浮动面板 | `host.CloseLiveWindowDetailPage()`（见 [8.7](#87-实况窗live-window)） |
 | 在岛左侧加一个实况窗 | `host.RegisterLiveWindow(...)`（见 [8.7](#87-实况窗live-window)） |
 
@@ -117,10 +119,10 @@ internal sealed class MiniWidget : IWidget
 
 ### 1.3 装进程序
 
-三种方式，效果一样：
+三种方式，效果一样（导入窗口与拖入只接受 `.dll` / `.zip`，其他格式会被拒绝）：
 
 1. 把 `MyPlugin.dll` 复制进 **exe 同级的 `plugins\`** 文件夹。
-2. 程序里「我的插件」→ 导入 → 选 dll（会自动复制进 `plugins\` 并立即加载）。
+2. 程序里「我的插件」→ 导入 → 选 dll 或 zip（会自动复制 / 解压进 `plugins\` 并立即加载）。
 3. 程序里「设置中心 → 插件市场」直接装（最省事，见 [2.5](#25-插件市场)）。
 
 ---
@@ -201,6 +203,8 @@ plugins\
 |---|---|---|
 | 单文件 `.dll` | `plugins\<文件名>` | 没有额外依赖时用 |
 | `.zip` | `plugins\<市场 Id>\` | 解压后**摊平到同一层**（丢掉子目录结构） |
+
+市场接口支持 `minNpsVersion` 字段（如 `"2.2.3"`，空字符串 = 不限制）。当前宿主版本低于它时，用户点「下载 / 更新 / 重装」会先看到版本过低提醒，可取消或继续；继续后仍按正常流程下载安装。「一键更新全部」会跳过这类插件。
 
 发布 zip 的注意事项：
 
@@ -375,7 +379,7 @@ public sealed class HelloPlugin : INotchPlugin, IDisposable
         });
 
         // 3) 证明自己活着
-        host.PostReminder(new ReminderData
+        host.ShowReminder(new ReminderData
         {
             Title = "Hello 插件已加载",
             Body = "灵动岛上多了一个圆点，点它可以切换",
@@ -652,11 +656,12 @@ public bool AcceptsFileDropWhenCollapsed => true;
 
 ### 7.1 最小实现
 
-组件上挂一个对象即可：
+组件上挂一个对象即可（**尺寸可以不写**，不写就是用宿主默认的 350 × 130）：
 
 ```csharp
 internal sealed class MyDetailPage : IDetailPage
 {
+    // 想指定尺寸就写这两行；两行都删掉也能跑 = 用宿主默认。
     public float MeasureWidth() => 320f;
     public float MeasureHeight() => 140f;
 
@@ -678,24 +683,89 @@ internal sealed class MyDetailPage : IDetailPage
 
 组件里：`public IDetailPage? DetailPage { get; } = new MyDetailPage();`（建一次就缓存，别每次访问都 `new`）。
 
-### 7.2 尺寸与裁剪
+### 7.2 尺寸：由你决定，也可以不决定
 
-- `MeasureWidth()` / `MeasureHeight()` 返回**你想要的尺寸**（逻辑像素），宿主只做保护性裁剪：
-  - 宽 `180 ~ 1000`
-  - 高 `48 ~ 480`
-- 返回 `NaN` / `<= 0` 会按最小尺寸兜底并记日志。
-- **同一次展开期间尺寸是固定的**：内容变了想让岛变大，得等下次展开。所以要么保证内容落在已报尺寸内，要么自己按当前尺寸重新排版（见下一条）。
-- 展开 / 收起带弹簧动画，不用你自己做。
+两句话说完：
+
+1. `MeasureWidth()` / `MeasureHeight()` 返回**你想要的尺寸**（逻辑像素），两个成员都有默认实现；
+   **返回 `0` / 负数 / `NaN` / `无穷` = 「我不指定」**，宿主用自己的默认尺寸。
+2. 尺寸**不是一次性的**：展开期间任何时候都能变，宿主读一次就弹簧过渡过去。
+
+#### 谁生效
+
+宽高**各自独立判断**，一个报了一个没报也合法：
+
+| `MeasureWidth()` | `MeasureHeight()` | 实际尺寸 |
+|---|---|---|
+| `420` | `200` | `420 × 200` |
+| `420` | `0` | `420 × 130`（高度用宿主默认） |
+| `0` | `200` | `350 × 200`（宽度用宿主默认） |
+| `0` | `0`（或干脆不写这两个方法） | `350 × 130` |
+| `5000` | `20` | `1000 × 48`（夹到边界，不报错） |
+
+- 宿主默认值：**宽 350、高 130**，和宿主自己的媒体展开面板同一套，所以「什么都不指定」的详情页展开后和媒体面板一样大。
+- 保护性裁剪：宽 `180 ~ 1000`、高 `48 ~ 480`。超出按边界收，不会抛异常、也不会记警告。
+- 展开 / 收起本身带弹簧动画，不用你自己做。
+
+#### 展开期间改尺寸（两条路，按变化频率选）
+
+| 变化频率 | 怎么写 | 宿主行为 |
+|---|---|---|
+| 连续变（时间轴出现 / 消失、列表增减、文字换行） | `public bool ResizeWithContent => true;` | 展开期间**每帧**读一次宽高 |
+| 偶尔变一次（切 Tab、折叠一段内容、点了「更多」） | 改完调一次 `host.InvalidateDetailPageSize()` | 下一帧读一次 |
+
+两条路都只是让宿主**重读** `MeasureWidth` / `MeasureHeight` —— 尺寸的真相始终在你手里，宿主不缓存你算好的数。
+
+```csharp
+internal sealed class MyDetailPage : IDetailPage
+{
+    private readonly IPluginHost _host;
+    private bool _wide;
+    private int _rows = 3;
+
+    public MyDetailPage(IPluginHost host) => _host = host;
+
+    // 尺寸的真相：随内容算
+    public float MeasureWidth() => _wide ? 420f : 320f;
+    public float MeasureHeight() => 96f + _rows * 22f;
+
+    // 行数是「连续变」的 → 声明由宿主每帧读
+    public bool ResizeWithContent => true;
+
+    // 切 Tab 是「一次性」变 → 也可以自己喊一声（两条并存没问题）
+    private void SwitchTab()
+    {
+        _wide = !_wide;
+        try { _host.InvalidateDetailPageSize(); }
+        catch (MissingMethodException) { }   // 老宿主没这个成员（见 7.2.1）
+    }
+}
+```
+
+补充约定：
+
+- **弹簧过渡**：尺寸变化时岛体约 0.45s 弹到新尺寸，不是硬跳。变化小于 **1px** 的直接忽略 —— 别让测量值在边界上抖，那会把弹簧一次次重启。
+- **尺寸一变，命中矩形立刻作废、下一帧重算**：点完按钮马上就能点到新位置的控件，不用等动画结束。
+- **收起状态下改尺寸也没问题**，下次展开按新值来。
+- **实况窗浮层共用同一份 `IDetailPage` 时**，`InvalidateDetailPageSize()` 会把浮层也一起重测，插件不用判断自己现在开在哪。
+
+#### 7.2.1 版本兼容
+
+`InvalidateDetailPageSize()` 与「`MeasureWidth` 可为空」都是 **2.2.5 当前构建**新增的能力（比它早的宿主，包括早期的 2.2.5，都还没有）：
+
+- 你的插件在**老宿主**上跑：`MeasureWidth` 返回 0 会被当成非法值按最小尺寸兜底（不是崩溃，但页面会很小）；调 `InvalidateDetailPageSize()` 会抛 `MissingMethodException`（接口的默认实现只在声明它的程序集里有）。
+- 想同时兼容，按上面示例那样 `try/catch (MissingMethodException)`；或者干脆只声明 `ResizeWithContent`，它在老宿主上也不会报错。
 
 ### 7.3 坐标系与展开动画
 
-`Draw` 拿到的 `rect` 是**岛内绝对坐标**，但**动画进行中的每一帧它是插值尺寸**（目标 380×108，前几帧可能只有 130×34）。
+`Draw` 拿到的 `rect` 是**岛内绝对坐标**，但**动画进行中的每一帧它是插值尺寸**（目标 380×108，前几帧可能只有 130×34）；换尺寸时同样会插值。
 
 ⚠️ **不要拿 `rect` 当排版基准**。按它换行会让文字每帧重排、每帧跳位（肉眼就是「展开不丝滑」），任何以 `rect` 尺寸为 key 的缓存都会每帧失效。
 
 正确做法：**排版永远按你 `MeasureWidth` / `MeasureHeight` 的目标尺寸算**，绘制时把整块内容对齐 / 缩放到当前 `rect`：
 
 ```csharp
+// 目标尺寸 = 你上报的值；「不指定」时就按宿主默认 350×130 排版
 float layoutW = 320f, layoutH = 140f;             // 与 MeasureWidth/Height 一致
 float scale = Math.Min(Math.Min(rect.Width / layoutW, rect.Height / layoutH), 1f);  // 封顶 1，免得过冲被裁
 
@@ -708,6 +778,14 @@ canvas.Restore();
 ```
 
 动画期间内容随容器一起放大，展开完成时 `scale = 1`，与设计尺寸 1:1。
+
+**换尺寸时同一套写法照样成立**：目标尺寸变了就重算一次排版（`layoutW/layoutH` 跟着 `MeasureWidth/Height` 走），插值交给上面的 `scale`。
+`HitTest` 收到的是 `rect`（动画矩形）+ **相对矩形左上角**的 `x/y`，要和 `Draw` 用同一个变换，反向算回排版坐标再判命中：
+
+```csharp
+float lx = (x - rect.Width * 0.5f) / scale + layoutW * 0.5f;
+float ly = (y - rect.Height * 0.5f) / scale + layoutH * 0.5f;
+```
 
 ### 7.4 鼠标事件
 
@@ -792,10 +870,11 @@ bool now = host.ToggleDetailPage("组件Id");    // 切换语义：已展开则�
 
 典型用法：数据加载完了自动弹出来（`TryOpenDetailPage`），或在面板里放一个 × 按钮（`CloseDetailPage`）。
 
-### 7.9 熔断与尺寸固定
+### 7.9 熔断与其他约定
 
 - `MeasureWidth` / `MeasureHeight` / `Draw` 抛异常 → 该详情页被熔断并自动收起，主程序照常运行（日志有原因）。
-- 一次展开期间尺寸固定；想变尺寸只能等下次展开。
+  尺寸测量每帧都会被调（声明了 `ResizeWithContent` 时），所以这里**不要做会抛异常或耗时的活**：读字段、做几次加法就够了。
+- 尺寸随时可变（见 [7.2](#72-尺寸由你决定也可以不决定)），宿主不再把「一次展开一个固定尺寸」当契约。
 - 详情页展开时：岛内左键只走详情页；来了 Toast 会先显示通知，通知结束后详情页自动回来。
 
 ---
@@ -817,17 +896,30 @@ timer.Dispose();   // 停止
 
 ### 8.2 提醒
 
+两个方法都使用相同的岛内通知样式、动画、提示音、图标、停留时长和点击处理，并遵循宿主的通知显示开关。
+
+| 调用 | 对外分发 | 宿主日志 |
+|---|---|---|
+| `host.ShowReminder(reminder)` | 仅在岛上显示，不触发公开的 `ReminderPosted` 事件，不进入宿主通用 MSP 通知广播 | 仅记录插件 ID 和投递状态。图标解析和点击回调失败时也不会写入可能含私密内容的诊断细节 |
+| `host.PostReminder(reminder)` | 在岛上显示并触发 `ReminderPosted`。宿主 MSP 启用时，订阅 `notify.notchpeninsula.reminder.raised` 的程序可收到来源、标题和正文 | 沿用公开提醒的标题和正文日志 |
+
+手机短信、验证码等内容用 `ShowReminder`。下面的示例假设 `messageText` 是插件收到的短信正文。
+
 ```csharp
-host.PostReminder(new ReminderData
+host.ShowReminder(new ReminderData
 {
-    Title = "下载完成",
-    Body = "3 个文件已就绪",
+    Source = "消息同步推送",
+    Title = "收到手机短信",
+    Body = messageText,
     Duration = TimeSpan.FromSeconds(6),   // 可选
     IconPath = "qq",                      // 可选
-    AvatarPath = "https://example.com/a.png",  // 可选，优先级高于 IconPath
     OnClick = () => host.TryOpenDetailPage("com.example.hello.widget"),  // 可选
 });
 ```
+
+如果插件还要让「通知中心」读取消息，可以在用户开启共享后，通过插件自己的 MSP 接口校验密钥，再提供应用名、包名、分类、图标和正文。岛上显示始终可以使用 `ShowReminder`。宿主仍需读取提醒内容来绘制，接口约定仅覆盖宿主的提醒分发和日志。若填写远程图标或头像 URL，宿主仍会请求该图片，URL 应只包含取图所需的信息。
+
+已有插件可继续调用 `PostReminder`。调用 `ShowReminder` 需要引用包含该方法的宿主程序集，并运行在支持该方法的宿主版本上。对旧宿主提供兼容模式时，私密消息应留在插件自己的界面。
 
 | 字段 | 说明 |
 |---|---|
@@ -1034,7 +1126,7 @@ public sealed class MyLiveWindow : ILiveWindow
 **左右键 = 原有的展开态（自动复用插件已有详情页）**
 
 - **插件不需要为实况窗再注册一套新详情页，也不需要自己管「展开按钮」**：`DetailPage` 返回 `null` 时，宿主自动取该插件第一个「有详情页」的组件（`IWidget.DetailPage`）来展开；只有内置消费者 / 特殊场景才需要返回自定义 `IDetailPage`。
-- **左键单击 / 右键气泡都由宿主直接展开**同一个浮动面板：宽高取 `MeasureWidth()` / `MeasureHeight()`（夹到 `120..1000 × 48..480`），内容按**目标矩形**排版，随裁剪窗长出来；展开是细胞分裂式的收口桥 + ease-out 连续减速，不是硬放大。
+- **左键单击 / 右键气泡都由宿主直接展开**同一个浮动面板：宽高取 `MeasureWidth()` / `MeasureHeight()`（不指定就用宿主默认 350 × 130，夹到 `120..1000 × 48..480`），内容按**目标矩形**排版，随裁剪窗长出来；展开是细胞分裂式的收口桥 + ease-out 连续减速，不是硬放大。
 - **主岛尺寸、形状、布局完全不变** —— 不走主岛详情页那套变形路径；鼠标事件、拖放、自动收起照 [7.4](#74-鼠标事件) 的 `IDetailPage` 实现即可，不用学新接口。
 - 没有可复用的 `DetailPage`（`null`）时改走 `OnExpand()`，用来打开你「原有的」界面（如市场页 / 设置页）。
 - 再次点击气泡、或点击面板外，面板缩回气泡收起。
@@ -1370,6 +1462,9 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 | 26 | 插件底色把岛上文字衬没了 | 拿 `Theme.BackgroundColor` 当对比度依据 | 玻璃下它 alpha 为 0，没有可用底色（见 10.2） |
 | 27 | 同一块面板左半边字清楚、右半边糊 | 整块面板只用一个 `Theme.TextColor`，没按元素判 | 每段文字改用 `PluginTone.DrawText`（见 10.3） |
 | 28 | 插件文字黑白和自己的底不一致 | 文字画在不透明实心按钮上却仍用玻璃网格采样 | 实心按钮上的文字保留原对比色，别用 `PluginTone` |
+| 29 | 详情页里改了内容 / 点了按钮，尺寸没变 | 没声明 `ResizeWithContent`，也没调 `InvalidateDetailPageSize()` | 连续变就声明 `ResizeWithContent => true`，一次性变就调一次 `InvalidateDetailPageSize()`（见 [7.2](#72-尺寸由你决定也可以不决定)） |
+| 30 | 详情页设了尺寸，展开后却很小 / 文字被压 | `MeasureWidth` / `MeasureHeight` 返回了 0 或 NaN → 走宿主默认，或老宿主把它当非法值兜底 | 想指定就返回真实正数；不想管就别写这两个方法（2.2.5+ 语义） |
+| 31 | 换尺寸时文字每帧重排、抖 | 排版按 `rect`（动画插值）算 | 按目标尺寸排版，再整体 `scale` 到 `rect`（见 [7.3](#73-坐标系与展开动画)） |
 
 ---
 
@@ -1398,12 +1493,14 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 | 注册 | `RegisterSettingsPage(ISettingsPage)` | **未开放** |
 | 注册 | `IDisposable RegisterLiveWindow(ILiveWindow)` | 开放（见 [8.7](#87-实况窗live-window)） |
 | 主题 | `RenderTheme CurrentTheme` | 开放 |
-| 提醒 | `PostReminder(ReminderData)` | 开放 |
+| 提醒 | `ShowReminder(ReminderData)` | 开放（仅岛内显示，见 [8.2](#82-提醒)） |
+| 提醒 | `PostReminder(ReminderData)` | 开放（公开提醒，见 [8.2](#82-提醒)） |
 | 设置 | `GetSetting(key, fallback)` / `SetSetting(key, value)` / `event SettingsChanged` | 开放 |
 | 刷新 | `IDisposable ScheduleRefresh(TimeSpan, Action)` | 开放 |
 | 交互 | `RequestRedraw()` | 空操作 |
 | 交互 | `OpenDetailPage(id)` / `TryOpenDetailPage(id)` / `CloseDetailPage()` / `ToggleDetailPage(id)` | 开放 |
 | 交互 | `CloseLiveWindowDetailPage()` | 开放（收起实况窗气泡展开的浮动面板；没有展开时是空操作） |
+| 交互 | `InvalidateDetailPageSize()` | 开放（2.2.5 现版新增；让宿主下一帧重读详情页宽高，见 [7.2](#72-尺寸由你决定也可以不决定)） |
 | 布局 | `InvalidateWidgetLayout()` | 开放 |
 | 布局 | `GetPluginRowBudget()` / `GetSlotBudget(widgetId)` | 开放 |
 | 窗口 | `CreateWindow(title, w, h)` | 开放 |
@@ -1449,7 +1546,8 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 
 | 分类 | 成员 | 默认 |
 |---|---|---|
-| 尺寸 | `MeasureWidth()` / `MeasureHeight()` | — |
+| 尺寸 | `MeasureWidth()` / `MeasureHeight()` | `0`（= 不指定 → 宿主默认 350 × 130） |
+| 尺寸 | `ResizeWithContent` | `false`（`true` = 展开期间每帧重测） |
 | 绘制 | `Draw(canvas, rect, frame)` | — |
 | 交互 | `HitTest(x, y, rect)` / `OnAction(action, x, y)` | — |
 | 鼠标 | `OnMouseDown/OnMouseMove/OnMouseUp(x, y)` / `OnMouseLeave()` | 空 |
