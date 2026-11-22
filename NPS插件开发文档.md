@@ -68,6 +68,7 @@ NotchPeninsula 在屏幕顶部显示一条「灵动岛」。岛上的原生内�
 | 收起实况窗浮动面板 | `host.CloseLiveWindowDetailPage()`（见 [8.7](#87-实况窗live-window)） |
 | 在岛左侧加一个实况窗 | `host.RegisterLiveWindow(...)`（见 [8.7](#87-实况窗live-window)） |
 | 静默模式下「有重要信息才让岛出现」 | `host.SetImportantInformation(...)`（见 [8.8](#88-静默模式重要信息)） |
+| 组件里「关闭自己」时同步关掉插件中心开关 | `host.DisableSelf()`（见 [8.9](#89-插件自请求禁用disableself)） |
 
 ### 1.2 最小可运行插件
 
@@ -946,7 +947,7 @@ host.SetSetting("on", "0");              // 只存字符串
 - `host.SettingsChanged`：**`SetSetting` 写入时会同步触发你自己注册的处理器**（在调用 `SetSetting` 的那条线程上），适合「改完立刻重算」。
 - 读回的最佳时机是组件的 `OnActivate`。
 
-> 宿主**不提供**「在设置窗口里给插件一块配置区」的能力（`RegisterSettingsPage` 未接线，注册了也不会显示）。要配置项就自己做 UI：做进详情页最省事，或用 `CreateWindow` 开独立窗口。
+> 宿主已接通 `RegisterSettingsPage`：插件在 `Initialize` 里注册 `ISettingsPage`，用户可在「设置中心 → 我的插件」对应插件行点「设置」进入配置页。`ToggleSetting` / `ChoiceSetting` / `NumberSetting` 由宿主绘制，值统一走 `GetSetting` / `SetSetting` 持久化，写入时照常触发 `SettingsChanged`。需要完全自定义绘制时，仍可用详情页或 `CreateWindow`。
 
 ### 8.4 自定义窗口
 
@@ -1190,7 +1191,8 @@ host.SetImportantInformation(true, useImportantPresentation: true);
 - **随时可调**：每秒调一次也无所谓 —— 值没变时宿主直接短路，不会触发重绘。
 - **卸载自动清**：插件卸载 / 重载时宿主会清掉它的上报，不会残留一个「永远 true」把岛钉在屏上。也建议在 `Dispose` 里补一次 `SetImportantInformation(false)`（卸载动画期间岛会立刻开始退场）。
 - **老宿主兼容**：接口成员带默认实现（空），插件源码不用改也能在旧宿主上编译；旧宿主运行时调用会抛 `MissingMethodException`，按需 `try/catch` 即可（本插件其余功能不受影响）。
-- **系统自带只有「消息通知」**：它是列表上方一张独立的卡（显示「已启用 / 已关闭（跟随「通用设置」）」），状态双向跟随「通用设置 → 消息通知」总开关，点卡片跳过去改；时间日期 / 资源占用 / 媒体控制器没有重要信息概念，不出现在这一页。
+- **系统自带只有「消息通知」**：它是列表上方一张独立的卡（显示「已启用 / 已关闭（跟随「通用设置」）」），状态双向跟随「通用设置 → 消息通知」总开关，点卡片跳过去改；时间日期 / 资源占用没有重要信息概念，不出现在这一页。
+- **媒体始终上岛**：只要在播媒体（岛内或实况窗气泡都算），静默模式下岛就出现并显示媒体 —— 这是内置行为，不需要任何设置；媒体停了岛自动退场。
 - **列表里只有「声明过」的插件**：调用过 `SetImportantInformation` 的插件才会出现（见下条「调用即声明」），一言 / 天气这类从不调用的插件不会占位。
 
 **与实况窗的关系（推荐组合）**
@@ -1217,6 +1219,42 @@ host.SetImportantInformation(HasUnfinishedDownload());
 ```
 
 > 静默模式下**自动隐藏 / 唤出灵动岛 / 双击空白切换待机**在设置页里是置灰的：岛的显隐完全由重要信息决定，手动那套开关不参与。
+
+### 8.9 插件自请求禁用（DisableSelf）
+
+组件自带「关闭组件」这类菜单项时，只把插件**内部**的开关写进设置是不够的：插件中心那条仍然显示「运行中」、开关还亮着，重启宿主又会被加载回来 —— 用户看到的就是「我明明关了，它又自己开了」。
+
+`host.DisableSelf()` 让插件直接请求宿主禁用自己，效果与用户在插件中心关掉开关**完全一致**：
+
+- 写入宿主的禁用列表（重启后不再加载）；
+- 卸载插件（`Dispose` 照常执行）；
+- 插件中心那条的开关同步变灰。
+
+```csharp
+public void Initialize(IPluginHost host)
+{
+    _host = host;
+
+    // 组件菜单「关闭组件」→ 请求宿主禁用整个插件
+    _widget.OnCloseRequested = () =>
+    {
+        // ⚠️ 必须甩到别的线程（原因见下表第一条）
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { _host?.DisableSelf(); } catch { }
+        });
+    };
+}
+```
+
+| 要点 | 说明 |
+|---|---|
+| **必须异步调用** | 宿主卸载时会**同步等插件自己的窗口线程退出**。在窗口线程里直接调就是「自己等自己」，必然卡死。用 `ThreadPool.QueueUserWorkItem` / `Task.Run` 发起 |
+| **等价于插件中心关开关** | 走的是同一条 `SetEnabled(false)` 路径：禁用状态落盘，重启不再加载 |
+| **恢复方式** | 用户在插件中心重新打开开关即可（本方法只负责关，不提供「自动恢复」）|
+| **老宿主兼容** | 接口成员带默认实现（空），旧宿主上调用无效果、不抛异常 |
+
+> 如果只是「暂时不显示、但仍保持加载」（例如过一会儿还要自己恢复），应该用自己的设置项（`host.SetSetting("enabled", "0")` + 隐藏窗口），**不要**用 `DisableSelf()` —— 那会把插件整个卸载掉。
 
 ---
 
@@ -1384,11 +1422,11 @@ public readonly record struct RenderTheme(
 - 这两个色是**整块面板**的全局明暗；要按每段文字自己下方的玻璃分别判黑白，用 `PluginTone.DrawText` / `DrawAccentText` / `ColorFor`（见 10.3）。
 - `GlobalDpi`：宿主把逻辑像素换成物理像素用的系数（设置里可改，默认 1.0）。你自己做坐标换算时必须用同一个，否则高 DPI 下会偏。
 - `NotchBottomRadius`：岛体底部圆角（宿主夹在 0~28），贴边画内容时用。
-- `BackgroundColor`：主题底色。**玻璃材质下没有可用底色**（玻璃自己负责背景，宿主给它的 alpha 是 0），别拿它做对比度判断。
+- `BackgroundColor`：主题底色。**玻璃 / 插件背景材质下没有可用底色**（宿主不画底色，给它的 alpha 是 0），别拿它做对比度判断。插件背景由插件自己负责绘制背景。
 
-### 10.3 文字颜色是逐元素自适应的（实体 / 亚克力 / 液态玻璃）
+### 10.3 文字颜色是逐元素自适应的（实体 / 亚克力 / 液态玻璃 / 插件背景）
 
-> **2026-11 起：三种材质都按「每段文字自己下方那块底色」判黑白；插件用 `PluginTone` 就能拿到同一套能力。**
+> **2026-11 起：四种材质都按「每段文字自己下方那块底色」判黑白；插件用 `PluginTone` 就能拿到同一套能力。**
 >
 > 只看整块面板的平均亮度是不够的：壁纸横向从深到浅时，同一块面板上左边白字、右边黑字才是对的。宿主每帧把底色降采样成 `24×6` 的亮度网格，查询时按元素矩形取覆盖格的平均值，再做平滑。
 
@@ -1397,6 +1435,7 @@ public readonly record struct RenderTheme(
 | 采样 · 实体 | 主题纯色（白 / 黑）→ 整张网格填同一个亮度；逐元素查询仍可用 |
 | 采样 · 亚克力 | 背板（隐身抓到的真实桌面）+ 主岛涂层，按涂层 alpha 混合 |
 | 采样 · 液态玻璃 | 背板 + 玻璃明度补偿 / 雾度掺白（当前只有一档液态玻璃；2.0 已下线） |
+| 采样 · 插件背景 | 宿主不画背景，按主题纯色（白 / 黑）填网格；插件自己画的底色请用 `PluginTone` 自行判色 |
 | 平滑 | 每格 `grid = prev + (new - prev) * 0.35`，背板约 250ms 换一张，硬切会看到字色跳 |
 | 判亮 | 元素覆盖格的平均亮度 **> 0.60** → 浅底（黑字 / 深灰副文字） |
 | 判暗 | 否则 → 深底（白字 / 浅灰副文字） |
@@ -1553,9 +1592,11 @@ if (frame.Bars is { Length: 5 } bars && bars[0] > 0.05f)
 |---|---|---|
 | 注册 | `RegisterWidget(IWidget)` | 开放 |
 | 注册 | `RegisterSecondaryWidget(ISecondaryWidget)` | **未开放** |
-| 注册 | `RegisterSettingsPage(ISettingsPage)` | **未开放** |
+| 注册 | `RegisterSettingsPage(ISettingsPage)` | 开放（在「我的插件」行内「设置」进入，见 [8.3](#83-设置项)） |
 | 注册 | `IDisposable RegisterLiveWindow(ILiveWindow)` | 开放（见 [8.7](#87-实况窗live-window)） |
 | 主题 | `RenderTheme CurrentTheme` | 开放 |
+| 材质 | `int BackgroundMaterialIndex` | 开放（0=实体，1=亚克力，2=液态玻璃，3=插件背景；默认接口成员，老宿主返回 0） |
+| 几何 | `IslandGeometry CurrentIslandGeometry` | 开放（每帧岛体逻辑几何 + 宿主 HWND；默认接口成员，老宿主返回 `IslandGeometry.Empty`） |
 | 提醒 | `ShowReminder(ReminderData)` | 开放（仅岛内显示，见 [8.2](#82-提醒)） |
 | 提醒 | `PostReminder(ReminderData)` | 开放（公开提醒，见 [8.2](#82-提醒)） |
 | 静默模式 | `SetImportantInformation(bool hasImportant, bool useImportantPresentation = false)` | 开放（2.3.0 新增；静默模式下据此决定岛出不出现，见 [8.8](#88-静默模式重要信息)） |
@@ -1657,6 +1698,11 @@ readonly record struct RenderTheme(SKColor TextColor, SKColor SubTextColor,
 readonly record struct WidgetFrame(RenderTheme Theme, byte Alpha, float TextOffsetY,
     float[]? Bars, bool IsHovered);
 
+// 岛体每帧几何快照（Left / TopOffset / Width / Height 为逻辑像素；HostHwnd 可用来取屏幕矩形）
+sealed record IslandGeometry(float Left, float TopOffset, float Width, float Height,
+    float TopRadiusX, float TopRadiusY, float BottomRadius, float StyleProgress,
+    float Dpi, IntPtr HostHwnd);
+
 class ReminderData { Title, Body, Source, IconPath, AvatarPath, Duration, OnClick }
 ```
 
@@ -1667,9 +1713,9 @@ class ReminderData { Title, Body, Source, IconPath, AvatarPath, Duration, OnClic
 ### 未开放的接口（定义了但没接线）
 
 - `ISecondaryWidget`：副显示区只读信息。注册后不绘制。
-- `ISettingsPage` / `ICustomSettingsPage` / `SettingControl`：声明式设置页。`RegisterSettingsPage` 只把页存进宿主列表，**全程序没有任何地方读它去渲染**。
+- `ICustomSettingsPage`：接口仍定义了但没有注册入口；需要完全自定义设置 UI 时，请用详情页或 `CreateWindow`。
 
-做配置请走「自己存 + 自己做 UI」（详情页或 `CreateWindow`）。
+`ISettingsPage` / `SettingControl` 已接线：通过 `RegisterSettingsPage` 注册后，宿主会在「我的插件」里渲染 `ToggleSetting` / `ChoiceSetting` / `NumberSetting`，值走 `GetSetting` / `SetSetting`。
 
 ---
 
